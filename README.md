@@ -11,6 +11,7 @@ base de datos ni cuenta de ningún servicio.
     data/areas.json   órdenes conocidas e histórico de áreas resueltas
     data/padres.json  orden -> ODM padre, del export ZPM010 (columna ODM Padre de movimientos)
     data/historico.json  movimientos del SAP anterior (15.05.2023 – 23.04.2026), congelados
+    data/liquidaciones.json  tabla dinámica TD2 de BD_ZPM018_REPORTE (apartado LIQUIDACIONES)
     .nojekyll         evita que GitHub Pages procese los archivos
 
 La página carga `data/base.json` al abrir. `data/mov.json` (junto con `data/padres.json`) se trae
@@ -137,6 +138,17 @@ Si falta alguna, la ingesta dice cuál y no genera nada.
 | F113 | FÍSICO |
 | M113 | MTTO BT/MT/AP |
 | O113 | OBRAS BT/MT/AP |
+
+## Apartado LIQUIDACIONES
+
+Arriba de todo hay un selector **STOCK-PDI / LIQUIDACIONES**. La página abre siempre en STOCK-PDI.
+LIQUIDACIONES muestra la tabla dinámica **TD2** de `BD_ZPM018_REPORTE.xlsx` (SharePoint): suma de
+Monto servicio por responsabilidad y estado, frente a jefe responsable y área, con los mismos filtros
+que tenga la TD2. `data/liquidaciones.json` se carga recién al entrar al apartado.
+
+Lo publica `publicar_liquidaciones.py` (carpeta BDZPM018_AUTO de la PC de automatización): abre el
+libro en solo lectura, actualiza la TD2 en memoria, comprueba que cuadre con su Total general y
+commitea el JSON. La publicación de stock desde la página no toca este archivo.
 
 ## Advertencias
 
