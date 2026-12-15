@@ -143,12 +143,23 @@ Si falta alguna, la ingesta dice cuál y no genera nada.
 
 Arriba de todo hay un selector **STOCK-PDI / LIQUIDACIONES**. La página abre siempre en STOCK-PDI.
 LIQUIDACIONES muestra la tabla dinámica **TD2** de `BD_ZPM018_REPORTE.xlsx` (SharePoint): suma de
-Monto servicio por responsabilidad y estado, frente a jefe responsable y área, con los mismos filtros
-que tenga la TD2. `data/liquidaciones.json` se carga recién al entrar al apartado.
+Monto servicio por responsabilidad y estado, frente a jefe responsable y área.
+`data/liquidaciones.json` se carga recién al entrar al apartado.
+
+**Filtros.** Sobre la tabla hay un filtro por campo (responsabilidad, estado, jefe responsable, área),
+como el de Excel: se marcan varios ítems a la vez y "(Seleccionar todo)" marca o desmarca todos.
+La tabla, los totales y las tarjetas se recalculan en la página. Al abrir, los filtros son los de la
+TD2 (los ítems que la TD2 oculta llevan la marca "oculto en TD2"); "Filtros de la TD2" vuelve a ellos.
+No se guarda nada entre visitas.
+
+El JSON trae Tabla16 (la fuente de la TD2) agrupada por esos 4 campos con todos sus ítems, incluidos
+los ocultos: `items` (ítems de cada campo en el orden de la TD2), `ocultos` (filtros de la TD2) y
+`datos` (`[fila1, fila2, col1, col2, monto]`, con índices de `items`).
 
 Lo publica `publicar_liquidaciones.py` (carpeta BDZPM018_AUTO de la PC de automatización): abre el
-libro en solo lectura, actualiza la TD2 en memoria, comprueba que cuadre con su Total general y
-commitea el JSON. La publicación de stock desde la página no toca este archivo.
+libro en solo lectura, actualiza la TD2 en memoria, comprueba que con los filtros de la TD2 cada celda
+y el Total general salgan iguales a la TD2, y commitea el JSON. La publicación de stock desde la
+página no toca este archivo.
 
 ## Advertencias
 
