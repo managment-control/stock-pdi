@@ -267,10 +267,41 @@ footer.foot{border-top:1px solid var(--line); margin-top:34px; padding-block:16p
   border:1px solid var(--line-2); border-radius:3px;}
 .foot .gate input::placeholder{color:var(--ink-3)}
 .foot .gate .err{color:var(--neg)}
+/* --- selector de apartado, arriba de todo: STOCK-PDI | LIQUIDACIONES --- */
+.modo{background:var(--topbar); border-bottom:1px solid rgba(255,255,255,.12);}
+.modoin{display:flex; gap:4px;}
+.modo-b{font-family:var(--cond); font-size:13.5px; letter-spacing:.14em; text-transform:uppercase; cursor:pointer;
+  background:none; border:0; border-bottom:2px solid transparent; color:#9FC0DC; padding:9px 12px 7px;}
+.modo-b:first-child{margin-left:-12px}
+.modo-b:hover{color:#fff}
+.modo-b[aria-selected="true"]{color:#fff; font-weight:700; border-bottom-color:var(--accent-line);}
+.modo-b:focus-visible{outline:2px solid #fff; outline-offset:-2px}
+/* --- liquidaciones: la TD2 de BD_ZPM018 --- */
+#vLiq main{padding-top:22px}
+.lq-box{padding:18px 22px 20px; overflow-x:auto;}
+table.lq th, table.lq td{padding:7px 12px}
+table.lq thead th{vertical-align:bottom}
+table.lq thead th.izq{text-align:left}
+table.lq td{background:var(--surface)}
+table.lq td.tcol{background:var(--surface-2); font-weight:600}
+table.lq tbody tr.hoja td:nth-child(2):not(.tcol){font-weight:400}
+table.lq tr.hoja td:first-child{padding-left:34px; color:var(--ink-2)}
+table.lq tr.grp td{background:var(--brand-soft); font-weight:700; cursor:pointer}
+table.lq tr.grp:hover td{filter:brightness(.97)}
+table.lq tr.tot td{background:var(--surface-3)}
+table.lq th:first-child, table.lq td:first-child{position:sticky; left:0; z-index:1}
+table.lq .car{display:inline-block; width:16px; color:var(--brand); transition:transform .12s}
+table.lq tr.plegado .car{transform:rotate(-90deg)}
 @media (prefers-reduced-motion: reduce){*{transition:none !important}}
 @media (max-width:640px){ .brand h1{font-size:21px} .stat{flex-basis:50%} .wrap{padding:0 14px} }
 </style>
 
+<div class="modo"><div class="wrap modoin" role="tablist" aria-label="Apartado">
+  <button class="modo-b" role="tab" aria-selected="true" data-v="stock" type="button">Stock-PDI</button>
+  <button class="modo-b" role="tab" aria-selected="false" data-v="liq" type="button">Liquidaciones</button>
+</div></div>
+
+<div id="vStock">
 <header class="top">
   <div class="wrap topin">
     <div class="brand">
@@ -560,6 +591,40 @@ footer.foot{border-top:1px solid var(--line); margin-top:34px; padding-block:16p
     </span>
   </span>
 </footer>
+</div>
+
+<div id="vLiq" hidden>
+<header class="top">
+  <div class="wrap topin">
+    <div class="brand">
+      <h1>Liquidaciones</h1>
+      <span class="sub">PA Perú · BD ZPM018</span>
+    </div>
+    <div class="topmeta">
+      <span class="chip">Actualizado <b id="lqFecha">—</b></span>
+      <span class="chip">Total <b id="lqTotal">—</b></span>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="stats" id="lqStats"></div>
+  <div class="focus">
+    <div class="focus-head">
+      <p class="eyebrow">Tabla dinámica · TD2</p>
+      <h2>Monto de servicio por estado de liquidación</h2>
+      <p id="lqNota">Por responsabilidad y estado, frente a jefe responsable y área.</p>
+    </div>
+    <div class="lq-box" id="lqBox"></div>
+    <div class="focus-foot">
+      <span class="legend">Montos en soles (PEN). Clic en una responsabilidad para plegar o desplegar sus estados.</span>
+      <span class="legend" id="lqFuente"></span>
+    </div>
+  </div>
+</main>
+<footer class="wrap foot">
+  <span>Liquidaciones · PA Perú. Suma de <em>Monto servicio</em> de la tabla dinámica TD2 de BD_ZPM018_REPORTE.</span>
+</footer>
+</div>
 
 <div id="toast" role="status" aria-live="polite"></div>
 <script id="DATA" type="application/json"></script>
@@ -2101,6 +2166,120 @@ CL.use("downloads").then(function(d){
   if(!d&&EMBEBIDO) $$("#expRep,#expMat,#expMov,#expXlsx,#btnFile").forEach(function(b){b.classList.add("hide");});
 }).catch(function(){});
 
+})();
+</script>
+
+<script>
+/* --- apartados: STOCK-PDI (siempre al abrir) y LIQUIDACIONES ---------------
+   Liquidaciones muestra la tabla dinámica TD2 de BD_ZPM018_REPORTE.xlsx, que
+   publica en data/liquidaciones.json el script publicar_liquidaciones.py
+   (carpeta BDZPM018_AUTO). Se carga recién al entrar al apartado.          */
+(function(){
+"use strict";
+var vS=document.getElementById("vStock"), vL=document.getElementById("vLiq"), cargando=null;
+var BOTONES=[].slice.call(document.querySelectorAll(".modo-b"));
+var NOMBRE={"Concatenar E.LIQ":"estado","JEFE RESPONSABLE":"jefe responsable","RESPONSABILIDAD":"responsabilidad","AREA":"área"};
+
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function m2(v){ return v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function fecha(s){ var m=/^(\d{4})-(\d\d)-(\d\d)\s+(\d\d:\d\d)/.exec(s||"");
+  return m ? m[3]+"."+m[2]+"."+m[1].slice(2)+" "+m[4] : (s||"—"); }
+
+function ver(v){
+  BOTONES.forEach(function(b){ b.setAttribute("aria-selected", b.dataset.v===v?"true":"false"); });
+  vS.hidden = v!=="stock";
+  vL.hidden = v!=="liq";
+  window.scrollTo(0,0);
+  if(v==="liq" && !cargando) cargar();
+}
+BOTONES.forEach(function(b){ b.addEventListener("click", function(){ ver(b.dataset.v); }); });
+
+function cargar(){
+  var box=document.getElementById("lqBox");
+  box.innerHTML='<div class="empty">Cargando liquidaciones…</div>';
+  cargando=fetch("data/liquidaciones.json?t="+Date.now(),{cache:"no-store"})
+    .then(function(r){ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); })
+    .then(pintar)
+    .catch(function(e){
+      cargando=null;
+      box.innerHTML='<div class="empty">No se pudieron cargar las liquidaciones ('+
+        esc(e.message||"error de red")+'). Vuelve a intentarlo en un momento.</div>';
+    });
+}
+
+function pintar(d){
+  var C=d.celdas||[];
+  /* suma de las celdas que cumplen fila y columna; n=0 → celda vacía, como en Excel */
+  function suma(f, c){
+    var v=0, n=0;
+    C.forEach(function(x){
+      if(f && (x[0]!==f.g || (f.h!=null && x[1]!==f.h))) return;
+      if(c && !c.total && (x[2]!==c.j || (c.a!=null && x[3]!==c.a))) return;
+      v+=x[4]; n++;
+    });
+    return {v:v, n:n};
+  }
+  function td(s, extra){
+    return '<td class="num'+(extra?" "+extra:"")+'">'+(s.n?m2(s.v):"")+"</td>";
+  }
+
+  var cols=[];
+  (d.columnas||[]).forEach(function(par){
+    par[1].forEach(function(a){ cols.push({j:par[0], a:a}); });
+    if(par[1].length>1) cols.push({j:par[0], a:null, sub:true});
+  });
+  cols.push({total:true});
+  function fila(f){ return cols.map(function(c){ return td(suma(f,c), (c.sub||c.total)?"tcol":""); }).join(""); }
+
+  var h1='<tr><th class="izq" rowspan="2">Responsabilidad / estado</th>', h2="<tr>";
+  (d.columnas||[]).forEach(function(par){
+    var n=par[1].length+(par[1].length>1?1:0);
+    h1+='<th colspan="'+n+'">'+esc(par[0])+"</th>";
+    par[1].forEach(function(a){ h2+="<th>"+esc(a)+"</th>"; });
+    if(par[1].length>1) h2+="<th>Total</th>";
+  });
+  h1+='<th rowspan="2">Total general</th></tr>'; h2+="</tr>";
+
+  var body="";
+  (d.filas||[]).forEach(function(par, gi){
+    body+='<tr class="grp" data-g="'+gi+'" title="Plegar o desplegar"><td><span class="car">▾</span>'+
+      esc(par[0])+"</td>"+fila({g:par[0]})+"</tr>";
+    par[1].forEach(function(h){
+      body+='<tr class="hoja" data-g="'+gi+'"><td>'+esc(h)+"</td>"+fila({g:par[0], h:h})+"</tr>";
+    });
+  });
+  body+='<tr class="tot"><td>Total general</td>'+fila(null)+"</tr>";
+
+  var box=document.getElementById("lqBox");
+  box.innerHTML='<table class="pivot lq"><thead>'+h1+h2+"</thead><tbody>"+body+"</tbody></table>";
+  [].forEach.call(box.querySelectorAll("tr.grp"), function(tr){
+    tr.addEventListener("click", function(){
+      var pleg=tr.classList.toggle("plegado");
+      [].forEach.call(box.querySelectorAll('tr.hoja[data-g="'+tr.dataset.g+'"]'), function(r){ r.hidden=pleg; });
+    });
+  });
+
+  var total=suma(null,null).v;
+  document.getElementById("lqFecha").textContent=fecha(d.generado);
+  document.getElementById("lqTotal").textContent="S/ "+m2(total);
+  document.getElementById("lqStats").innerHTML=
+    '<div class="stat"><div class="k">Total general</div><div class="v money">S/ '+m2(total)+
+    '</div><div class="d">'+esc(d.valor||"Suma de Monto servicio")+"</div></div>"+
+    (d.filas||[]).map(function(par){
+      var s=suma({g:par[0]},null).v;
+      return '<div class="stat"><div class="k">'+esc(par[0])+'</div><div class="v">S/ '+m2(s)+
+        '</div><div class="d">'+(total?(s/total*100).toFixed(1):"0.0")+" % del total · "+
+        par[1].length+(par[1].length===1?" estado":" estados")+"</div></div>";
+    }).join("");
+
+  var oc=d.ocultos||{}, partes=Object.keys(oc).map(function(k){
+    return esc(oc[k].join(", "))+" ("+esc(NOMBRE[k]||k)+")"; });
+  document.getElementById("lqNota").innerHTML="Por responsabilidad y estado, frente a jefe responsable y área."+
+    (partes.length?" Sin "+partes.join(" ni ")+", igual que en la tabla dinámica.":"");
+  document.getElementById("lqFuente").textContent="Fuente: "+((d.fuente&&d.fuente.libro)||"BD_ZPM018_REPORTE.xlsx")+
+    " · hoja "+((d.fuente&&d.fuente.hoja)||"TD2");
+}
 })();
 </script>
 
