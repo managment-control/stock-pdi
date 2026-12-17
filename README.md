@@ -152,6 +152,10 @@ La tabla, los totales y las tarjetas se recalculan en la página. Al abrir, los 
 TD2 (los ítems que la TD2 oculta llevan la marca "oculto en TD2"); "Filtros de la TD2" vuelve a ellos.
 No se guarda nada entre visitas.
 
+**Copiar tabla** copia la tabla como se ve (filtros aplicados, sin los estados de las responsabilidades
+plegadas) para pegarla como tabla en Excel, Outlook, Teams o Word. En Excel los montos quedan como
+números con formato `#,##0.00`, los jefes combinados sobre sus áreas y los totales en negrita.
+
 El JSON trae Tabla16 (la fuente de la TD2) agrupada por esos 4 campos con todos sus ítems, incluidos
 los ocultos: `items` (ítems de cada campo en el orden de la TD2), `ocultos` (filtros de la TD2) y
 `datos` (`[fila1, fila2, col1, col2, monto]`, con índices de `items`).
