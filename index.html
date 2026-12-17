@@ -318,7 +318,9 @@ table.lq tr.plegado .car{transform:rotate(-90deg)}
 .lqf-pop .todo{font-weight:600; border-bottom:1px solid var(--line); margin-bottom:4px; padding-bottom:8px}
 .lqf-pop .lst{max-height:min(470px, 62vh); overflow-y:auto}
 .lqf-pop .tag{margin-left:auto; padding-left:14px; font-family:var(--cond); font-size:11.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3)}
-.lq-filtros .btn{margin-left:auto; padding:6px 12px}
+.lq-filtros .der{margin-left:auto; display:flex; gap:8px}
+.lq-filtros .btn{padding:6px 12px}
+.lq-filtros .btn.ok{border-color:var(--pos); color:var(--pos)}
 @media (prefers-reduced-motion: reduce){*{transition:none !important}}
 @media (max-width:640px){ .brand h1{font-size:21px} .stat{flex-basis:50%} .wrap{padding:0 14px} }
 </style>
@@ -2280,7 +2282,9 @@ function armarFiltros(){
             (DEF[i][j]?"":'<span class="tag">oculto en TD2</span>')+"</label>";
         }).join("")+"</div></div></div>";
   });
-  h+='<button type="button" class="btn" id="lqReset" title="Volver a los filtros de la tabla dinámica TD2">Filtros de la TD2</button>';
+  h+='<span class="der">'+
+    '<button type="button" class="btn" id="lqCopiar" title="Copia la tabla como se ve (con estos filtros) para pegarla en Excel, Outlook o Teams">Copiar tabla</button>'+
+    '<button type="button" class="btn" id="lqReset" title="Volver a los filtros de la tabla dinámica TD2">Filtros de la TD2</button></span>';
   FIL.innerHTML=h;
   FIL.hidden=false;
   CAMPOS.forEach(function(_, i){ sync(i); });
@@ -2295,6 +2299,7 @@ function armarFiltros(){
       sync(i); dibujar();
     });
   });
+  document.getElementById("lqCopiar").addEventListener("click", copiarTabla);
   document.getElementById("lqReset").addEventListener("click", function(){
     SEL=DEF.map(function(a){ return a.slice(); });
     CAMPOS.forEach(function(_, i){ sync(i); });
@@ -2313,6 +2318,69 @@ function sync(i){
   b.querySelector(".v").textContent=v;
   b.title=nom(CAMPOS[i])+": "+(n===t?"todos los ítems":n+" de "+t+" ítems");
   b.classList.toggle("fil", n<t);
+}
+
+/* --- copiar la tabla como se ve (filtros y plegados) para pegarla como tabla ---
+   Va como HTML (Excel, Outlook, Teams, Word: celdas, combinadas y negritas; en Excel
+   los montos quedan como número con x:num) y como texto con tabulaciones.        */
+function copiarTabla(){
+  var t=document.querySelector("#lqBox table");
+  if(!t) return;
+  var grid=[], html="";
+  var B="border:.5pt solid #B5C1CE; padding:3px 8px; font-family:Calibri,Arial,sans-serif; font-size:11pt; vertical-align:bottom;";
+  [].filter.call(t.rows, function(tr){ return !tr.hidden; }).forEach(function(tr, ri){
+    var enc=tr.parentNode.tagName==="THEAD", grp=tr.classList.contains("grp"),
+        tot=tr.classList.contains("tot"), hoja=tr.classList.contains("hoja"), col=0;
+    grid[ri]=grid[ri]||[];
+    html+="<tr>";
+    [].forEach.call(tr.cells, function(c, k){
+      var txt=c.textContent.replace("▾","").trim();
+      var num=(!enc && k>0 && txt!=="") ? txt.replace(/,/g,"") : null;
+      var cs=c.colSpan||1, rs=c.rowSpan||1, tcol=c.classList.contains("tcol");
+      var bg=(enc||tot)?"#DDE4ED":grp?"#E4ECF5":tcol?"#E9EEF4":"#FFFFFF";
+      var st=B+"background:"+bg+"; color:#121A24;"+((enc||grp||tot||tcol)?" font-weight:bold;":" font-weight:normal;")+
+        (num!=null?" text-align:right; mso-number-format:Standard;":(k===0?" text-align:left;":" text-align:center;"))+
+        (hoja&&k===0?" padding-left:18px; mso-char-indent-count:1;":"");
+      html+="<"+(enc?"th":"td")+(cs>1?' colspan="'+cs+'"':"")+(rs>1?' rowspan="'+rs+'"':"")+
+        (num!=null?' x:num="'+num+'"':"")+' style="'+st+'">'+esc(txt)+"</"+(enc?"th":"td")+">";
+      /* texto plano: rejilla rellenando las celdas combinadas con vacío */
+      while(grid[ri][col]!==undefined) col++;
+      for(var dr=0; dr<rs; dr++){
+        grid[ri+dr]=grid[ri+dr]||[];
+        for(var dc=0; dc<cs; dc++) grid[ri+dr][col+dc]=(dr||dc)?"":(num!=null?num:txt);
+      }
+      col+=cs;
+    });
+    html+="</tr>";
+  });
+  html='<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body>'+
+    '<table style="border-collapse:collapse">'+html+"<\/table><\/body><\/html>";
+  var plano=grid.map(function(f){ return f.join("\t"); }).join("\r\n");
+
+  var b=document.getElementById("lqCopiar");
+  function aviso(ok){
+    b.textContent=ok?"Copiada ✓":"No se pudo copiar";
+    b.classList.toggle("ok", ok);
+    clearTimeout(b._t);
+    b._t=setTimeout(function(){ b.textContent="Copiar tabla"; b.classList.remove("ok"); }, 2200);
+  }
+  /* el evento copy deja el HTML tal cual (clipboard.write lo depura y quita x:num) */
+  var hecho=false;
+  function alCopiar(e){
+    e.clipboardData.setData("text/html", html);
+    e.clipboardData.setData("text/plain", plano);
+    e.preventDefault(); hecho=true;
+  }
+  document.addEventListener("copy", alCopiar);
+  try{ document.execCommand("copy"); }catch(_){}
+  document.removeEventListener("copy", alCopiar);
+  if(hecho){ aviso(true); return; }
+  if(navigator.clipboard && window.ClipboardItem){
+    navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([html], {type:"text/html"}),
+      "text/plain": new Blob([plano], {type:"text/plain"})
+    })]).then(function(){ aviso(true); }, function(){ aviso(false); });
+  }else aviso(false);
 }
 
 /* abre el filtro i (cierra los demás); -1 los cierra todos */
@@ -2434,6 +2502,7 @@ function dibujar(){
     (partes.length ? "Filtrado: "+partes.join("; ")+"." : "Sin filtros: todos los ítems.")+
     (igual ? " Son los filtros de la tabla dinámica." : " <b>Filtros distintos a la tabla dinámica.</b>");
   document.getElementById("lqReset").disabled=igual;
+  document.getElementById("lqCopiar").disabled=!R.length;
 }
 })();
 </script>
