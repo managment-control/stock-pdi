@@ -1570,14 +1570,35 @@ async function readPadres(file){
 
 /* el historial se acumula: se agrega solo lo que aún no está, respetando repeticiones legítimas */
 function keyOf(r){ return r.slice(0,M_BASE).join("\u001F"); }
+/* SAP exporta los movimientos recientes con importe 0 y los valoriza días después: cuando el mismo
+   movimiento vuelve con importe, la fila completa ya no coincide y quedaba duplicado (una fila en 0
+   y otra con importe). Una fila con importe 0 que tiene una gemela idéntica salvo el importe, y con
+   importe distinto de 0, sobra: se quita una fila en 0 por cada gemela valorizada.              */
+function keySinImp(r){ var a=r.slice(0,M_BASE); a[M_IMP]=""; return a.join("\u001F"); }
+function depurarImporte(rows){
+  var g={}, i, k, n=0, fuera={};
+  for(i=0;i<rows.length;i++){
+    k=keySinImp(rows[i]);
+    var x=g[k]||(g[k]={c:[], v:0});
+    if(Number(rows[i][M_IMP])===0) x.c.push(i); else x.v++;
+  }
+  Object.keys(g).forEach(function(k){
+    var x=g[k], q=Math.min(x.c.length, x.v);
+    for(var j=0;j<q;j++){ fuera[x.c[j]]=1; n++; }
+  });
+  return n ? {rows:rows.filter(function(_, i){ return !fuera[i]; }), quitadas:n} : {rows:rows, quitadas:0};
+}
 function mergeMov(viejo,nuevo){
-  var have={}, seen={}, out=viejo.slice(), added=0, i, k;
+  var dv=depurarImporte(viejo); viejo=dv.rows;
+  var have={}, seen={}, out=viejo.slice(), i, k;
   for(i=0;i<viejo.length;i++){ k=keyOf(viejo[i]); have[k]=(have[k]||0)+1; }
   for(i=0;i<nuevo.length;i++){
     k=keyOf(nuevo[i]); seen[k]=(seen[k]||0)+1;
-    if(seen[k]>(have[k]||0)){ out.push(nuevo[i]); added++; }
+    if(seen[k]>(have[k]||0)) out.push(nuevo[i]);
   }
-  return {rows:ordenar(out), added:added};
+  /* lo que llega valorizado reemplaza a su fila en 0: no cuenta como nuevo */
+  var dn=depurarImporte(out);
+  return {rows:ordenar(dn.rows), added:dn.rows.length-viejo.length, valorizados:dn.quitadas, depurados:dv.quitadas};
 }
 function ordenar(rows){
   return rows.sort(function(a,b){
@@ -1669,7 +1690,10 @@ $("#fileM").addEventListener("change",async function(){
         return d.skipCls[c].toLocaleString("en-US")+" de clase "+esc(c);}).join(" · ")+
         " descartadas (solo entran 261, 262, 221 y 222)":"")+
       "<br><span style='color:var(--ink-3)'>"+prev.added.toLocaleString("en-US")+
-      " nuevos respecto al historial · quedaría en "+prev.rows.length.toLocaleString("en-US")+"</span>","ok");
+      " nuevos respecto al historial"+
+      (prev.valorizados?" · "+prev.valorizados.toLocaleString("en-US")+" con importe actualizado":"")+
+      (prev.depurados?" · "+prev.depurados.toLocaleString("en-US")+" duplicados con importe 0 a depurar":"")+
+      " · quedaría en "+prev.rows.length.toLocaleString("en-US")+"</span>","ok");
   }catch(e){ ST.pendM=null; state("#stM",esc(e.message),"bad"); }
   pubReady();
 });
@@ -1848,11 +1872,15 @@ function armar(){
     nd.meta.stockTime=horaFromName(ST.pendS.name)||ST.pendHora||"";
   }
   nd.mov=nd.mov.filter(function(r){ return claseOk(r[M_CLS]); });
+  /* en cada publicación se depuran los duplicados por importe 0 (ver depurarImporte) */
+  var dep=depurarImporte(nd.mov), depurados=dep.quitadas, valorizados=0;
+  nd.mov=dep.rows;
   if(ST.pendM){
     var mg = $("#chkReset").checked
-      ? {rows:ordenar(ST.pendM.rows.slice()), added:ST.pendM.rows.length}
+      ? (function(){ var d0=depurarImporte(ST.pendM.rows.slice());
+          return {rows:ordenar(d0.rows), added:d0.rows.length, valorizados:0, depurados:d0.quitadas}; })()
       : mergeMov(nd.mov, ST.pendM.rows);
-    nd.mov=mg.rows; nuevos=mg.added;
+    nd.mov=mg.rows; nuevos=mg.added; valorizados=mg.valorizados; depurados+=mg.depurados;
     nd.mats=Object.assign({},nd.mats,ST.pendM.dic);
     var rg=rango(mg.rows);
     nd.meta.movFile=ST.pendM.name; nd.meta.movFrom=rg.from; nd.meta.movTo=rg.to;
@@ -1875,7 +1903,8 @@ function armar(){
   nd.meta.threshold=parseFloat($("#inThr").value)||thr();
   nd.meta.updatedAt=new Date().toISOString().slice(0,16);
   nd.meta.updatedBy=$("#inBy").value.trim()||"Editor";
-  return {nd:nd, nuevos:nuevos, conStock:!!ST.pendS, conMov:!!ST.pendM, conOrd:!!ST.pendO,
+  return {nd:nd, nuevos:nuevos, valorizados:valorizados, depurados:depurados,
+          conStock:!!ST.pendS, conMov:!!ST.pendM, conOrd:!!ST.pendO,
           conZpm:!!ST.pendZ, area:res};
 }
 function resumen(a){
@@ -1884,6 +1913,8 @@ function resumen(a){
     a.nd.stock.length.toLocaleString("en-US")+" posiciones");
   if(a.conMov) p.push(a.nuevos.toLocaleString("en-US")+" movimientos nuevos, historial en "+
     a.nd.mov.length.toLocaleString("en-US"));
+  if(a.valorizados) p.push(a.valorizados.toLocaleString("en-US")+" con importe actualizado");
+  if(a.depurados) p.push(a.depurados.toLocaleString("en-US")+" duplicados con importe 0 depurados");
   if(a.conOrd) p.push(Object.keys(a.nd.ordenes).length.toLocaleString("en-US")+" órdenes conocidas");
   if(a.conZpm) p.push(Object.keys(a.nd.padres).length.toLocaleString("en-US")+" órdenes con ODM padre");
   if(a.area&&a.area.porAlmacen) p.push(a.area.porAlmacen.toLocaleString("en-US")+" por almacén");
