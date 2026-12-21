@@ -115,7 +115,8 @@ como un BUSCARV:
 ## Columnas que deben venir en los Excel
 
 **Stock:** Material · Centro · Almacén · Stock especial · Número de stock especial ·
-Unidad medida base · Libre utilización · Valor libre util.
+Unidad medida base · Libre utilización · Valor libre util. (opcional: si el export no la trae,
+el stock se carga igual con valor 0 en todas las posiciones y los montos en S/ salen en 0)
 
 **Órdenes (IW39):** Orden · Texto breve · Pto.tbjo.responsable
 
