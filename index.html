@@ -590,7 +590,7 @@ table.lq tr.plegado .car{transform:rotate(-90deg)}
       <li><b>Stock: reemplaza.</b> Cada corte pisa al anterior; el reporte siempre muestra la foto del último archivo cargado.</li>
       <li><b>Movimientos: acumula.</b> El archivo es el historial exportado, así que solo se agregan las filas que aún no están. Volver a subir el mismo archivo no duplica nada; un archivo con más periodo suma lo nuevo.</li>
       <li><b>ZPM010: acumula.</b> Del export ZPM010 (ODM Padre · ODM Hija) sale la relación orden → ODM padre: cada archivo agrega las órdenes nuevas y actualiza las que cambiaron de padre. La base de movimientos muestra la columna <b>ODM Padre</b> buscando la Orden de cada movimiento; la propia orden padre apunta a sí misma. Solo aplica a las ODM que empiezan con <b>8</b>: las demás (y el histórico del SAP anterior) se marcan <b>No aplica</b>.</li>
-      <li><b>Sin tablas ni formatos.</b> Basta el Excel con la hoja de datos: se busca la fila de encabezados en cualquier hoja, aunque no esté en la fila 1. Si falta una columna, se indica cuál y no se publica nada.</li>
+      <li><b>Sin tablas ni formatos.</b> Basta el Excel con la hoja de datos: se busca la fila de encabezados en cualquier hoja, aunque no esté en la fila 1. Si falta una columna, se indica cuál y no se publica nada. Única excepción: en el stock, <b>Valor libre util.</b> puede faltar; se carga igual, con valor 0 en todas las posiciones (los montos en S/ del reporte salen en 0).</li>
     </ol>
   </div>
 
@@ -1465,16 +1465,18 @@ function horaFromName(n){var m=String(n).match(/20\d{6}[_-](\d{2})(\d{2})/); ret
 /* materiales de servicio: se descartan en toda ingesta */
 function isServicio(m){ return /^s/i.test(m); }
 
-/* localiza la fila de encabezados en cualquier hoja, sin depender de tablas ni de la fila 1 */
-function findTable(X,wb,cols,label){
+/* localiza la fila de encabezados en cualquier hoja, sin depender de tablas ni de la fila 1;
+   las columnas de "opc" pueden faltar (su índice queda en -1 y la celda se lee vacía) */
+function findTable(X,wb,cols,label,opc){
   var bestMiss=null, bestNm="";
+  opc=opc||[];
   for(var s=0;s<wb.SheetNames.length;s++){
     var nm=wb.SheetNames[s];
     var aoa=X.utils.sheet_to_json(wb.Sheets[nm],{header:1,raw:true,defval:""});
     var lim=Math.min(aoa.length,30);
     for(var i=0;i<lim;i++){
       var hdr=(aoa[i]||[]).map(sv);
-      var miss=cols.filter(function(c){return hdr.indexOf(c)<0;});
+      var miss=cols.filter(function(c){return opc.indexOf(c)<0 && hdr.indexOf(c)<0;});
       if(!miss.length) return {aoa:aoa,hdr:hdr,row:i,sheet:nm};
       if(bestMiss===null||miss.length<bestMiss.length){ bestMiss=miss; bestNm=nm; }
     }
@@ -1487,20 +1489,22 @@ function readWB(X,file){
 }
 async function readStock(file){
   var X=await loadXLSX(), wb=await readWB(X,file);
-  var t=findTable(X,wb,COLS_S,"stock");
+  /* Valor libre util. no es obligatorio: si el export no la trae, el valor va en 0 */
+  var t=findTable(X,wb,COLS_S,"stock",["Valor libre util."]);
   var ix={}; COLS_S.forEach(function(c){ix[c]=t.hdr.indexOf(c);});
+  var sinValor=ix["Valor libre util."]<0;
   var rows=[], tot=0, skip=0;
   for(var i=t.row+1;i<t.aoa.length;i++){
     var a=t.aoa[i]; if(!a) continue;
     var mat=sv(a[ix["Material"]]); if(!mat) continue;
     if(isServicio(mat)){ skip++; continue; }
-    var v=nv(a[ix["Valor libre util."]]); tot+=v;
+    var v=sinValor?0:nv(a[ix["Valor libre util."]]); tot+=v;
     rows.push([mat,sv(a[ix["Centro"]]),sv(a[ix["Almacén"]]),sv(a[ix["Stock especial"]]),
       sv(a[ix["Número de stock especial"]]),sv(a[ix["Unidad medida base"]]),
       nv(a[ix["Libre utilización"]]),v]);
   }
   if(!rows.length) throw new Error("El archivo de stock no tiene filas utilizables.");
-  return {rows:rows,total:tot,skip:skip,sheet:t.sheet,name:file.name};
+  return {rows:rows,total:tot,skip:skip,sheet:t.sheet,name:file.name,sinValor:sinValor};
 }
 async function readMov(file){
   var X=await loadXLSX(), wb=await readWB(X,file);
@@ -1647,6 +1651,7 @@ $("#fileS").addEventListener("change",async function(){
     state("#stS","<b>"+esc(f.name)+"</b> · hoja «"+esc(d.sheet)+"»<br>"+
       d.rows.length.toLocaleString("en-US")+" posiciones · total S/ "+moneyC(d.total)+
       (d.skip?"<br>"+d.skip.toLocaleString("en-US")+" filas de servicio (material S…) descartadas":"")+
+      (d.sinValor?"<br><b>Sin columna «Valor libre util.»:</b> se carga con valor 0 en todas las posiciones.":"")+
       "<br><span style='color:var(--ink-3)'>Reemplaza por completo el stock actual.</span>","ok");
   }catch(e){ ST.pendS=null; state("#stS",esc(e.message),"bad"); }
   pubReady();
