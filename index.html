@@ -1575,8 +1575,10 @@ function keyOf(r){ return r.slice(0,M_BASE).join("\u001F"); }
    y otra con importe). Una fila con importe 0 que tiene una gemela idéntica salvo el importe, y con
    importe distinto de 0, sobra: se quita una fila en 0 por cada gemela valorizada.              */
 function keySinImp(r){ var a=r.slice(0,M_BASE); a[M_IMP]=""; return a.join("\u001F"); }
-function depurarImporte(rows){
-  var g={}, i, k, n=0, fuera={};
+/* "corte": las filas antes de ese índice son las que ya estaban; cuenta aparte cuántas de ellas
+   se quitaron (= filas en 0 que llegaron valorizadas) */
+function depurarImporte(rows, corte){
+  var g={}, i, k, n=0, nAntes=0, fuera={};
   for(i=0;i<rows.length;i++){
     k=keySinImp(rows[i]);
     var x=g[k]||(g[k]={c:[], v:0});
@@ -1584,9 +1586,10 @@ function depurarImporte(rows){
   }
   Object.keys(g).forEach(function(k){
     var x=g[k], q=Math.min(x.c.length, x.v);
-    for(var j=0;j<q;j++){ fuera[x.c[j]]=1; n++; }
+    for(var j=0;j<q;j++){ fuera[x.c[j]]=1; n++; if(x.c[j]<corte) nAntes++; }
   });
-  return n ? {rows:rows.filter(function(_, i){ return !fuera[i]; }), quitadas:n} : {rows:rows, quitadas:0};
+  return n ? {rows:rows.filter(function(_, i){ return !fuera[i]; }), quitadas:n, quitadasAntes:nAntes}
+           : {rows:rows, quitadas:0, quitadasAntes:0};
 }
 function mergeMov(viejo,nuevo){
   var dv=depurarImporte(viejo); viejo=dv.rows;
@@ -1596,9 +1599,10 @@ function mergeMov(viejo,nuevo){
     k=keyOf(nuevo[i]); seen[k]=(seen[k]||0)+1;
     if(seen[k]>(have[k]||0)) out.push(nuevo[i]);
   }
-  /* lo que llega valorizado reemplaza a su fila en 0: no cuenta como nuevo */
-  var dn=depurarImporte(out);
-  return {rows:ordenar(dn.rows), added:dn.rows.length-viejo.length, valorizados:dn.quitadas, depurados:dv.quitadas};
+  /* lo que llega valorizado reemplaza a su fila en 0 (valorizados) y lo que llega en 0 cuando ya
+     está valorizado se ignora: ninguno de los dos cuenta como nuevo */
+  var dn=depurarImporte(out, viejo.length);
+  return {rows:ordenar(dn.rows), added:dn.rows.length-viejo.length, valorizados:dn.quitadasAntes, depurados:dv.quitadas};
 }
 function ordenar(rows){
   return rows.sort(function(a,b){
