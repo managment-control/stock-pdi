@@ -12,6 +12,7 @@ base de datos ni cuenta de ningún servicio.
     data/padres.json  orden -> ODM padre, del export ZPM010 (columna ODM Padre de movimientos)
     data/historico.json  movimientos del SAP anterior (15.05.2023 – 23.04.2026), congelados
     data/liquidaciones.json  tabla dinámica TD2 de BD_ZPM018_REPORTE (apartado LIQUIDACIONES)
+    data/liquidaciones_base.json  Tabla16 completa, base del Excel que exporta LIQUIDACIONES
     .nojekyll         evita que GitHub Pages procese los archivos
 
 La página carga `data/base.json` al abrir. `data/mov.json` (junto con `data/padres.json`) se trae
@@ -157,19 +158,28 @@ No se guarda nada entre visitas.
 plegadas) para pegarla como tabla en Excel, Outlook, Teams o Word. En Excel los montos quedan como
 números con formato `#,##0.00`, los jefes combinados sobre sus áreas y los totales en negrita.
 
+**Exportar Excel** descarga un .xlsx con dos hojas: **TD2**, una tabla dinámica de verdad (mismo
+diseño tabular, estilo y formato `S/ #,##0.00` que la TD2, con los filtros y plegados de la página), y
+**Base**, Tabla16 completa como tabla de Excel (valores; las fórmulas del libro no viajan), que es el
+origen de la tabla dinámica. Al habilitar la edición Excel la actualiza desde Base y se puede filtrar,
+mover campos o ver el detalle con doble clic. La base sale de `data/liquidaciones_base.json`, que se
+descarga recién al exportar.
+
 El JSON trae Tabla16 (la fuente de la TD2) agrupada por esos 4 campos con todos sus ítems, incluidos
 los ocultos: `items` (ítems de cada campo en el orden de la TD2), `ocultos` (filtros de la TD2) y
 `datos` (`[fila1, fila2, col1, col2, monto]`, con índices de `items`).
 
 Lo publica `publicar_liquidaciones.py` (carpeta BDZPM018_AUTO de la PC de automatización): abre el
 libro en solo lectura, actualiza la TD2 en memoria, comprueba que con los filtros de la TD2 cada celda
-y el Total general salgan iguales a la TD2, y commitea el JSON. La publicación de stock desde la
+y el Total general salgan iguales a la TD2, y commitea `liquidaciones.json` y `liquidaciones_base.json`
+en un mismo commit. La publicación de stock desde la
 página no toca este archivo.
 
 ## Advertencias
 
 - **Un sitio en GitHub Pages es público.** Cualquiera con la URL ve los valores de stock,
-  sin contraseña. GitHub Pages no admite control de acceso salvo en planes Enterprise, y la
+  sin contraseña, y también puede descargar `data/liquidaciones_base.json` (Tabla16 completa:
+  órdenes, contratistas, inspectores y montos). GitHub Pages no admite control de acceso salvo en planes Enterprise, y la
   clave del modo editor solo oculta la ventana de ingesta: no protege los datos.
 - La clave del modo editor tampoco autoriza a publicar: sin token, el botón solo descarga
   archivos. Quien tiene el token es quien publica.
