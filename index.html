@@ -2323,7 +2323,8 @@ function armarFiltros(){
         }).join("")+"</div></div></div>";
   });
   h+='<span class="der">'+
-    '<button type="button" class="btn" id="lqCopiar" title="Copia la tabla como se ve (con estos filtros) para pegarla en Excel, Outlook o Teams">Copiar tabla</button>'+
+    '<button type="button" class="btn" id="lqExportar" title="Descarga un Excel con la tabla dinámica (con estos filtros) y su base Tabla16: se puede filtrar y mover en Excel">Exportar Excel</button>'+
+    '<button type="button" class="btn" id="lqCopiar"title="Copia la tabla como se ve (con estos filtros) para pegarla en Excel, Outlook o Teams">Copiar tabla</button>'+
     '<button type="button" class="btn" id="lqReset" title="Volver a los filtros de la tabla dinámica TD2">Filtros de la TD2</button></span>';
   FIL.innerHTML=h;
   FIL.hidden=false;
@@ -2340,6 +2341,7 @@ function armarFiltros(){
     });
   });
   document.getElementById("lqCopiar").addEventListener("click", copiarTabla);
+  document.getElementById("lqExportar").addEventListener("click", exportarExcel);
   document.getElementById("lqReset").addEventListener("click", function(){
     SEL=DEF.map(function(a){ return a.slice(); });
     CAMPOS.forEach(function(_, i){ sync(i); });
@@ -2421,6 +2423,361 @@ function copiarTabla(){
       "text/plain": new Blob([plano], {type:"text/plain"})
     })]).then(function(){ aviso(true); }, function(){ aviso(false); });
   }else aviso(false);
+}
+
+/* --- exportar Excel: hoja TD2 con una tabla dinámica de verdad (filtros y plegados de
+   la página) y hoja Base con Tabla16 como tabla de Excel, que es su origen. El .xlsx se
+   arma aquí (XML de Office + zip). La tabla dinámica va sin copia de los datos y con
+   "actualizar al abrir": al habilitar la edición, Excel la recalcula desde la hoja Base y
+   queda para filtrar, mover campos o ver detalle. Hasta entonces (vista protegida) se ven
+   las celdas que se calculan aquí, con la misma forma que la TD2 (diseño tabular).      */
+var BASE=null, HAY=false;
+function cargarBase(){
+  if(!BASE) BASE=fetch("data/liquidaciones_base.json?v="+encodeURIComponent(D.generado||Date.now()),{cache:"no-store"})
+    .then(function(r){
+      if(r.status===404) throw new Error("la base todavía no está publicada: hay que correr publicar_liquidaciones.bat");
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      return r.json();
+    })
+    .then(function(b){ if(!b||!b.columnas||!b.filas) throw new Error("la base no tiene el formato esperado"); return b; })
+    .catch(function(e){ BASE=null; throw e; });
+  return BASE;
+}
+
+function xe(s){ return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g,"")
+  .replace(/[&<>"]/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+function colL(n){ var s=""; n++; while(n){ var m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=(n-m-1)/26; } return s; }
+/* nombre de ítem como en la tabla dinámica (igual que _etiqueta del script) */
+function etq(v){
+  if(v==null||v==="") return "(en blanco)";
+  if(v===true) return "VERDADERO";
+  if(v===false) return "FALSO";
+  if(typeof v==="object") return String(v.e);
+  return String(v);
+}
+/* formato de número de Excel para el XML: el sol va entre comillas, como lo guarda Excel */
+function fmtXml(f){ return String(f).replace(/"[^"]*"|S\/ ?/g, function(m){
+  return m.charAt(0)==='"' ? m : (m.length===3 ? '"S/"\\ ' : '"S/"'); }); }
+/* tipos que trae una columna, como los declara Excel en la caché de la tabla dinámica */
+function tiposXml(vals){
+  var s=0, n=0, b=0, o=0, ent=true, mn=Infinity, mx=-Infinity;
+  vals.forEach(function(v){
+    if(v==null||v==="") b=1;
+    else if(typeof v==="number"){ n=1; if(!Number.isInteger(v)) ent=false; if(v<mn) mn=v; if(v>mx) mx=v; }
+    else if(typeof v==="string") s=1;
+    else o=1;
+  });
+  var a="";
+  if(n && !s && !o) a+=(b?"":' containsSemiMixedTypes="0"')+' containsString="0"';
+  else if(n) a+=' containsMixedTypes="1"';
+  else if(b && !s && !o) a+=' containsNonDate="0" containsString="0"';
+  if(b) a+=' containsBlank="1"';
+  if(n) a+=' containsNumber="1"'+(ent?' containsInteger="1"':"")+' minValue="'+mn+'" maxValue="'+mx+'"';
+  return a;
+}
+function itemXml(v, lab){
+  if(v===undefined) return '<s v="'+xe(lab)+'"/>';
+  if(v==null||v==="") return "<m/>";
+  if(typeof v==="boolean") return '<b v="'+(v?1:0)+'"/>';
+  if(typeof v==="object") return '<e v="'+xe(v.e)+'"/>';
+  if(typeof v==="number") return '<n v="'+v+'"/>';
+  return '<s v="'+xe(lab)+'"/>';
+}
+
+/* .xlsx = zip; se comprime con CompressionStream si el navegador lo tiene */
+var CRC=(function(){ var t=new Uint32Array(256);
+  for(var n=0; n<256; n++){ var c=n; for(var k=0; k<8; k++) c=c&1 ? 0xEDB88320^(c>>>1) : c>>>1; t[n]=c>>>0; }
+  return t; })();
+function crc32(u){ var c=0xFFFFFFFF; for(var i=0; i<u.length; i++) c=CRC[(c^u[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function deflar(u){
+  if(typeof CompressionStream==="undefined") return Promise.resolve(null);
+  try{
+    var s=new Blob([u]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Response(s).arrayBuffer().then(function(b){ return new Uint8Array(b); }, function(){ return null; });
+  }catch(_){ return Promise.resolve(null); }
+}
+async function zipear(archivos){
+  var enc=new TextEncoder(), partes=[], central=[], off=0, d=new Date();
+  var fd=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),
+      ft=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1);
+  for(var i=0; i<archivos.length; i++){
+    var nom=enc.encode(archivos[i][0]), raw=enc.encode(archivos[i][1]), crc=crc32(raw);
+    var comp=await deflar(raw), met=8;
+    if(!comp || comp.length>=raw.length){ comp=raw; met=0; }
+    var h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint16(8,met,true);
+    h.setUint16(10,ft,true); h.setUint16(12,fd,true); h.setUint32(14,crc,true);
+    h.setUint32(18,comp.length,true); h.setUint32(22,raw.length,true); h.setUint16(26,nom.length,true);
+    partes.push(h.buffer, nom, comp);
+    var c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true); c.setUint16(8,0x0800,true);
+    c.setUint16(10,met,true); c.setUint16(12,ft,true); c.setUint16(14,fd,true); c.setUint32(16,crc,true);
+    c.setUint32(20,comp.length,true); c.setUint32(24,raw.length,true); c.setUint16(28,nom.length,true);
+    c.setUint32(42,off,true);
+    central.push(c.buffer, nom);
+    off+=30+nom.length+comp.length;
+  }
+  var tc=central.reduce(function(s, b){ return s+b.byteLength; }, 0), e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true); e.setUint16(8,archivos.length,true); e.setUint16(10,archivos.length,true);
+  e.setUint32(12,tc,true); e.setUint32(16,off,true);
+  return new Blob(partes.concat(central, [e.buffer]), {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+
+/* arma todas las partes del libro con la base B y los filtros/plegados actuales */
+function partesXlsx(B){
+  var F=D.formato||{}, NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '+
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  var X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  var nombres=B.columnas.map(function(c){ return c.n; });
+  var ci=CAMPOS.map(function(k){
+    var x=nombres.indexOf(k);
+    if(x<0) throw new Error("la base no trae la columna «"+k+"»");
+    return x;
+  });
+  var cv=nombres.indexOf(D.columna_valor||"Monto servicio");
+  if(cv<0) throw new Error("la base no trae la columna del monto");
+  var SUB=CAMPOS.map(function(k){ return !F.subtotales || F.subtotales[k]!==false; });
+
+  /* ítems: los de la página (orden de la TD2) y al final los que solo estén en la base */
+  var L=I.map(function(a){ return a.slice(); }), V=SEL.map(function(a){ return a.slice(); });
+  var T=CAMPOS.map(function(){ return []; });
+  var IX=L.map(function(a){ var m={}; a.forEach(function(x, j){ m[x.toLowerCase()]=j; }); return m; });
+  var cod=B.filas.map(function(f){
+    return ci.map(function(c, i){
+      var lab=etq(f[c]), k=lab.toLowerCase(), p=IX[i][k];
+      if(p==null){ p=L[i].length; L[i].push(lab); V[i].push(true); IX[i][k]=p; }
+      if(T[i][p]===undefined) T[i][p]=f[c];
+      return p;
+    });
+  });
+
+  /* combinaciones con los ítems marcados, para dibujar las celdas */
+  var comb={}, CB=[];
+  B.filas.forEach(function(f, r){
+    var c=cod[r];
+    if(!(V[0][c[0]] && V[1][c[1]] && V[2][c[2]] && V[3][c[3]])) return;
+    var k=c.join("|"), o=comb[k];
+    if(!o){ o=comb[k]={c:c, v:0, n:0}; CB.push(o); }
+    if(typeof f[cv]==="number") o.v+=f[cv];
+    o.n++;
+  });
+  if(!CB.length) throw new Error("no hay filas de la base con estos filtros");
+  function jer(a, b){
+    var out=[];
+    L[a].forEach(function(_, g){
+      var hs=[];
+      L[b].forEach(function(_, h){ if(CB.some(function(o){ return o.c[a]===g && o.c[b]===h; })) hs.push(h); });
+      if(hs.length) out.push([g, hs]);
+    });
+    return out;
+  }
+  function suma(f, c){
+    var v=0, n=0;
+    CB.forEach(function(o){
+      if(f && (o.c[0]!==f.g || (f.h!=null && o.c[1]!==f.h))) return;
+      if(c && (o.c[2]!==c.j || (c.a!=null && o.c[3]!==c.a))) return;
+      v+=o.v; n+=o.n;
+    });
+    return n ? Math.round(v*1000)/1000 : null;
+  }
+  function xv(n){ return n ? '<x v="'+n+'"/>' : "<x/>"; }
+
+  /* filas y columnas de la tabla, con su <i> de rowItems/colItems */
+  var RI=[], CI=[];
+  jer(0,1).forEach(function(p){
+    var g=p[0];
+    if(PLEG[g]){ RI.push({f:{g:g}, x:"<i>"+xv(g)+"</i>", a:L[0][g], b:""}); return; }
+    p[1].forEach(function(h, k){
+      RI.push({f:{g:g, h:h}, x:k ? '<i r="1">'+xv(h)+"</i>" : "<i>"+xv(g)+xv(h)+"</i>", a:k?"":L[0][g], b:L[1][h]});
+    });
+    if(SUB[0]) RI.push({f:{g:g}, x:'<i t="default">'+xv(g)+"</i>", a:"Total "+L[0][g], b:""});
+  });
+  RI.push({f:null, x:'<i t="grand"><x/></i>', a:"Total general", b:""});
+  jer(2,3).forEach(function(p){
+    var j=p[0];
+    p[1].forEach(function(a, k){
+      CI.push({c:{j:j, a:a}, x:k ? '<i r="1">'+xv(a)+"</i>" : "<i>"+xv(j)+xv(a)+"</i>", a:k?"":L[2][j], b:L[3][a]});
+    });
+    if(SUB[2]) CI.push({c:{j:j}, x:'<i t="default">'+xv(j)+"</i>", a:"Total "+L[2][j], b:""});
+  });
+  CI.push({c:null, x:'<i t="grand"><x/></i>', a:"Total general", b:""});
+
+  /* estilos: 0 normal, 1 negrita, 2 botón de campo, 3 monto; luego uno por formato de la base */
+  var nf=[], nfId={"General":0,"0":1,"0.00":2,"#,##0":3,"#,##0.00":4,"0%":9,"0.00%":10,"@":49};
+  function idFmt(f){
+    f=fmtXml(f||"General");
+    if(nfId[f]==null){ nfId[f]=164+nf.length; nf.push('<numFmt numFmtId="'+nfId[f]+'" formatCode="'+xe(f)+'"/>'); }
+    return nfId[f];
+  }
+  var xfs=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+           '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>',
+           '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" pivotButton="1"/>'];
+  var fmtValor=idFmt(F.formato_valor||"#,##0.00"), xfId={};
+  xfs.push('<xf numFmtId="'+fmtValor+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>');
+  function xfFmt(f){
+    var id=idFmt(f);
+    if(!id) return 0;
+    if(xfId[id]==null){ xfId[id]=xfs.length; xfs.push('<xf numFmtId="'+id+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'); }
+    return xfId[id];
+  }
+
+  var sst=[], sstIx=new Map(), refs=0;
+  function cel(ref, v, s){
+    var st=s ? ' s="'+s+'"' : "";
+    if(v==null || v==="") return s ? '<c r="'+ref+'"'+st+"/>" : "";
+    if(typeof v==="number") return '<c r="'+ref+'"'+st+"><v>"+v+"</v></c>";
+    if(typeof v==="boolean") return '<c r="'+ref+'"'+st+' t="b"><v>'+(v?1:0)+"</v></c>";
+    if(typeof v==="object") return '<c r="'+ref+'"'+st+' t="e"><v>'+xe(v.e)+"</v></c>";
+    v=String(v); refs++;
+    var k=sstIx.get(v);
+    if(k===undefined){ k=sst.length; sst.push(v); sstIx.set(v, k); }
+    return '<c r="'+ref+'"'+st+' t="s"><v>'+k+"</v></c>";
+  }
+  function fila(r, celdas){ return celdas ? '<row r="'+r+'">'+celdas+"</row>" : ""; }
+
+  /* hoja TD2: título y la tabla en A3, como en el libro */
+  var nC=2+CI.length, fin=colL(nC-1)+(5+RI.length), td=[];
+  var titulo="Liquidaciones · "+((D.fuente&&D.fuente.libro)||"BD_ZPM018_REPORTE.xlsx")+" al "+fecha(B.generado)+
+    " · tabla dinámica sobre la hoja Base ("+(B.tabla||"Tabla16")+")";
+  td.push(fila(1, cel("A1", titulo, 1)));
+  td.push(fila(3, cel("A3", D.valor||"Suma de Monto servicio", 2)+cel("C3", CAMPOS[2], 2)+cel("D3", CAMPOS[3], 2)));
+  td.push(fila(4, CI.map(function(c, k){ return cel(colL(2+k)+4, c.a); }).join("")));
+  td.push(fila(5, cel("A5", CAMPOS[0], 2)+cel("B5", CAMPOS[1], 2)+CI.map(function(c, k){ return cel(colL(2+k)+5, c.b); }).join("")));
+  RI.forEach(function(r, i){
+    var n=6+i;
+    td.push(fila(n, cel("A"+n, r.a)+cel("B"+n, r.b)+CI.map(function(c, k){ return cel(colL(2+k)+n, suma(r.f, c.c), 3); }).join("")));
+  });
+  var an=F.anchos||[];
+  function ancho(k){ return k===0 ? (an[0]||30) : k===1 ? (an[1]||30) : k===nC-1 ? Math.max(an[an.length-1]||0, 16) : Math.max(an[2]||0, 16); }
+  var colsTD=""; for(var k=0; k<nC; k++) colsTD+='<col min="'+(k+1)+'" max="'+(k+1)+'" width="'+ancho(k)+'" customWidth="1"/>';
+  var hojaTD=X+"<worksheet "+NS+'><dimension ref="A1:'+fin+'"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>'+
+    '<sheetFormatPr defaultRowHeight="15"/><cols>'+colsTD+"</cols><sheetData>"+td.join("")+"</sheetData>"+
+    '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
+
+  /* hoja Base: Tabla16 como tabla de Excel (valores; las fórmulas del libro no viajan) */
+  var nCol=B.columnas.length, nFil=Math.max(B.filas.length, 1), ult=colL(nCol-1)+(nFil+1);
+  var est=B.columnas.map(function(c){ return xfFmt(c.f); }), LET=B.columnas.map(function(_, k){ return colL(k); });
+  var bs=[fila(1, B.columnas.map(function(c, k){ return cel(LET[k]+1, c.n); }).join(""))];
+  B.filas.forEach(function(f, i){
+    var n=i+2, h="";
+    for(var k=0; k<nCol; k++) h+=cel(LET[k]+n, f[k], f[k]==null||f[k]==="" ? 0 : est[k]);
+    bs.push(fila(n, h));
+  });
+  var colsB=B.columnas.map(function(c, k){ return '<col min="'+(k+1)+'" max="'+(k+1)+'" width="'+(c.w||14)+'" customWidth="1"/>'; }).join("");
+  var hojaB=X+"<worksheet "+NS+'><dimension ref="A1:'+ult+'"/><sheetViews><sheetView workbookViewId="0">'+
+    '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
+    '<sheetFormatPr defaultRowHeight="15"/><cols>'+colsB+"</cols><sheetData>"+bs.join("")+"</sheetData>"+
+    '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'+
+    '<ignoredErrors><ignoredError sqref="A1:'+ult+'" numberStoredAsText="1"/></ignoredErrors>'+
+    '<tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>';
+  var tabla=X+"<table "+NS+' id="1" name="'+xe(B.tabla||"Tabla16")+'" displayName="'+xe(B.tabla||"Tabla16")+'" ref="A1:'+ult+'" totalsRowShown="0">'+
+    '<autoFilter ref="A1:'+ult+'"/><tableColumns count="'+nCol+'">'+
+    B.columnas.map(function(c, k){ return '<tableColumn id="'+(k+1)+'" name="'+xe(c.n)+'"/>'; }).join("")+
+    '</tableColumns><tableStyleInfo name="TableStyleMedium9" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>';
+
+  /* caché de la tabla dinámica (sin registros: se llena al abrir) y la tabla dinámica */
+  var cache=X+"<pivotCacheDefinition "+NS+' saveData="0" refreshOnLoad="1" createdVersion="6" refreshedVersion="6" '+
+    'minRefreshableVersion="3" recordCount="'+B.filas.length+'"><cacheSource type="worksheet"><worksheetSource name="'+
+    xe(B.tabla||"Tabla16")+'"/></cacheSource><cacheFields count="'+nCol+'">'+
+    B.columnas.map(function(c, k){
+      var p=ci.indexOf(k), si;
+      if(p<0) si="<sharedItems"+tiposXml(B.filas.map(function(f){ return f[k]; }))+"/>";
+      else{
+        var vs=L[p].map(function(lab, j){ return T[p][j]===undefined ? lab : T[p][j]; });
+        si="<sharedItems"+tiposXml(vs)+' count="'+L[p].length+'">'+L[p].map(function(lab, j){ return itemXml(T[p][j], lab); }).join("")+"</sharedItems>";
+      }
+      return '<cacheField name="'+xe(c.n)+'" numFmtId="0">'+si+"</cacheField>";
+    }).join("")+"</cacheFields></pivotCacheDefinition>";
+
+  var pfs=B.columnas.map(function(c, k){
+    var p=ci.indexOf(k), dat=k===cv ? ' dataField="1"' : "";
+    if(p<0) return "<pivotField"+dat+' compact="0" outline="0" showAll="0"/>';
+    var its=L[p].map(function(_, j){
+      return "<item"+(V[p][j] ? "" : ' h="1"')+(p===0 && PLEG[j] ? ' sd="0"' : "")+' x="'+j+'"/>';
+    }).join("")+(SUB[p] ? '<item t="default"/>' : "");
+    return '<pivotField axis="'+(p<2?"axisRow":"axisCol")+'"'+dat+' compact="0" outline="0" showAll="0"'+
+      (SUB[p] ? "" : ' defaultSubtotal="0"')+'><items count="'+(L[p].length+(SUB[p]?1:0))+'">'+its+"</items></pivotField>";
+  });
+  var pivot=X+"<pivotTableDefinition "+NS+' name="'+xe(F.nombre||"TablaDinámica2")+'" cacheId="1" applyNumberFormats="0" '+
+    'applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" '+
+    'dataCaption="Valores" updatedVersion="6" minRefreshableVersion="3" asteriskTotals="1" useAutoFormatting="1" '+
+    'itemPrintTitles="1" createdVersion="6" indent="0" compact="0" compactData="0" multipleFieldFilters="0">'+
+    '<location ref="A3:'+fin+'" firstHeaderRow="1" firstDataRow="3" firstDataCol="2"/>'+
+    '<pivotFields count="'+nCol+'">'+pfs.join("")+"</pivotFields>"+
+    '<rowFields count="2"><field x="'+ci[0]+'"/><field x="'+ci[1]+'"/></rowFields>'+
+    '<rowItems count="'+RI.length+'">'+RI.map(function(r){ return r.x; }).join("")+"</rowItems>"+
+    '<colFields count="2"><field x="'+ci[2]+'"/><field x="'+ci[3]+'"/></colFields>'+
+    '<colItems count="'+CI.length+'">'+CI.map(function(c){ return c.x; }).join("")+"</colItems>"+
+    '<dataFields count="1"><dataField name="'+xe(D.valor||"Suma de Monto servicio")+'" fld="'+cv+'" baseField="0" baseItem="0" numFmtId="'+fmtValor+'"/></dataFields>'+
+    '<pivotTableStyleInfo name="'+xe(F.estilo||"PivotStyleLight16")+'" showRowHeaders="1" showColHeaders="1" showRowStripes="0" '+
+    'showColStripes="0" showLastColumn="'+(F.ultima_columna===false?0:1)+'"/></pivotTableDefinition>';
+
+  var estilos=X+"<styleSheet "+NS+">"+(nf.length ? '<numFmts count="'+nf.length+'">'+nf.join("")+"</numFmts>" : "")+
+    '<fonts count="2"><font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font>'+
+    '<font><b/><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font></fonts>'+
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'+
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'+
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+    '<cellXfs count="'+xfs.length+'">'+xfs.join("")+"</cellXfs>"+
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/>'+
+    '<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>';
+  var compartidas=X+"<sst "+NS+' count="'+refs+'" uniqueCount="'+sst.length+'">'+
+    sst.map(function(s){ return "<si><t"+(/^\s|\s$/.test(s)?' xml:space="preserve"':"")+">"+xe(s)+"</t></si>"; }).join("")+"</sst>";
+
+  var R_='http://schemas.openxmlformats.org/officeDocument/2006/relationships/', CT='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  function rels(l){ return X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    l.map(function(r, i){ return '<Relationship Id="rId'+(i+1)+'" Type="'+R_+r[0]+'" Target="'+r[1]+'"/>'; }).join("")+"</Relationships>"; }
+  var tipos=X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+
+    [["/xl/workbook.xml","sheet.main+xml"],["/xl/worksheets/sheet1.xml","worksheet+xml"],["/xl/worksheets/sheet2.xml","worksheet+xml"],
+     ["/xl/pivotCache/pivotCacheDefinition1.xml","pivotCacheDefinition+xml"],["/xl/pivotTables/pivotTable1.xml","pivotTable+xml"],
+     ["/xl/tables/table1.xml","table+xml"],["/xl/styles.xml","styles+xml"],["/xl/sharedStrings.xml","sharedStrings+xml"]]
+    .map(function(o){ return '<Override PartName="'+o[0]+'" ContentType="'+CT+o[1]+'"/>'; }).join("")+"</Types>";
+  var libro=X+"<workbook "+NS+'><bookViews><workbookView activeTab="0"/></bookViews><sheets>'+
+    '<sheet name="'+xe((D.fuente&&D.fuente.hoja)||"TD2")+'" sheetId="1" r:id="rId1"/><sheet name="Base" sheetId="2" r:id="rId2"/></sheets>'+
+    '<calcPr calcId="191029"/><pivotCaches><pivotCache cacheId="1" r:id="rId3"/></pivotCaches></workbook>';
+
+  return [
+    ["[Content_Types].xml", tipos],
+    ["_rels/.rels", rels([["officeDocument","xl/workbook.xml"]])],
+    ["xl/workbook.xml", libro],
+    ["xl/_rels/workbook.xml.rels", rels([["worksheet","worksheets/sheet1.xml"],["worksheet","worksheets/sheet2.xml"],
+      ["pivotCacheDefinition","pivotCache/pivotCacheDefinition1.xml"],["styles","styles.xml"],["sharedStrings","sharedStrings.xml"]])],
+    ["xl/worksheets/sheet1.xml", hojaTD],
+    ["xl/worksheets/_rels/sheet1.xml.rels", rels([["pivotTable","../pivotTables/pivotTable1.xml"]])],
+    ["xl/worksheets/sheet2.xml", hojaB],
+    ["xl/worksheets/_rels/sheet2.xml.rels", rels([["table","../tables/table1.xml"]])],
+    ["xl/tables/table1.xml", tabla],
+    ["xl/pivotCache/pivotCacheDefinition1.xml", cache],
+    ["xl/pivotTables/pivotTable1.xml", pivot],
+    ["xl/pivotTables/_rels/pivotTable1.xml.rels", rels([["pivotCacheDefinition","../pivotCache/pivotCacheDefinition1.xml"]])],
+    ["xl/styles.xml", estilos],
+    ["xl/sharedStrings.xml", compartidas]
+  ];
+}
+
+function exportarExcel(){
+  var b=document.getElementById("lqExportar"), nota=document.getElementById("lqNota");
+  if(b.classList.contains("ocupado")) return;
+  b.classList.add("ocupado"); b.disabled=true; b.textContent="Preparando…";
+  function fin(txt, ok){
+    b.textContent=txt; b.classList.toggle("ok", ok); b.classList.remove("ocupado"); b.disabled=!HAY;
+    clearTimeout(b._t);
+    b._t=setTimeout(function(){ b.textContent="Exportar Excel"; b.classList.remove("ok"); }, 2600);
+  }
+  cargarBase().then(function(B){
+    return zipear(partesXlsx(B)).then(function(blob){
+      var a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);
+      a.download="Liquidaciones TD2 "+String(B.generado||"").replace(/:/g,"").replace(/\s+/g," ").trim()+".xlsx";
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      fin("Descargado ✓", true);
+    });
+  }).catch(function(e){
+    fin("No se pudo exportar", false);
+    nota.innerHTML+=' <b class="bad">No se pudo exportar: '+esc((e&&e.message)||"error")+".</b>";
+  });
 }
 
 /* abre el filtro i (cierra los demás); -1 los cierra todos */
@@ -2543,6 +2900,9 @@ function dibujar(){
     (igual ? " Son los filtros de la tabla dinámica." : " <b>Filtros distintos a la tabla dinámica.</b>");
   document.getElementById("lqReset").disabled=igual;
   document.getElementById("lqCopiar").disabled=!R.length;
+  HAY=R.length>0;
+  var ex=document.getElementById("lqExportar");
+  if(!ex.classList.contains("ocupado")) ex.disabled=!HAY;
 }
 })();
 </script>
