@@ -2837,20 +2837,22 @@ function dibujar(){
   if(!R.length){
     box.innerHTML='<div class="empty">No hay montos con estos filtros. Marca más ítems o vuelve a los filtros de la TD2.</div>';
   }else{
+    /* columna "Total" por jefe solo si la TD2 tiene ese subtotal (hoy no lo tiene) */
+    var subJ=!!(D.formato && D.formato.subtotales && D.formato.subtotales[CAMPOS[2]]);
     var cols=[];
     columnas.forEach(function(par){
       par[1].forEach(function(a){ cols.push({j:par[0], a:a}); });
-      if(par[1].length>1) cols.push({j:par[0], a:null, sub:true});
+      if(subJ && par[1].length>1) cols.push({j:par[0], a:null, sub:true});
     });
     cols.push({total:true});
     var fila=function(f){ return cols.map(function(c){ return td(suma(f,c), (c.sub||c.total)?"tcol":""); }).join(""); };
 
     var h1='<tr><th class="izq" rowspan="2">Responsabilidad / estado</th>', h2="<tr>";
     columnas.forEach(function(par){
-      var n=par[1].length+(par[1].length>1?1:0);
+      var sub=subJ && par[1].length>1, n=par[1].length+(sub?1:0);
       h1+='<th colspan="'+n+'">'+esc(I[2][par[0]])+"</th>";
       par[1].forEach(function(a){ h2+="<th>"+esc(I[3][a])+"</th>"; });
-      if(par[1].length>1) h2+="<th>Total</th>";
+      if(sub) h2+="<th>Total</th>";
     });
     h1+='<th rowspan="2">Total general</th></tr>'; h2+="</tr>";
 
